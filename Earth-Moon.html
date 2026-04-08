@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Траектория Земля-Луна</title>
+<meta charset="utf-8">
+<style>
+* {
+	margin: 0;
+	padding: 0;
+}
+html, body {
+	width:100%;
+	height:100%;
+	overflow: hidden;
+}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<script>
+let G = 6.67408e-11; // Гравитационная постоянная.
+let M1 = 5.9726e24; // Масса Земли, кг.
+let R1 = 6378100; // Экваториальный радиус Земли, м.
+let T1 = 0.99726968; // Период вращения Земли, сут.
+let M2 = 7.3477e22; // Масса Луны, кг.
+let R2 = 1738140; // Экваториальный радиус Луны, м.
+let T2 = 27.321661; // Период вращения Луны, сут.
+let L = 384399000; // Расстояние Луны от Земли, м.
+let TL = 27.321661; // Период обращения Луны, сут.
+let H = 200000; // Начальная высота ракеты, м.
+let D = 360 - 116.72; // Начальная долгота ракеты, гр.
+let V0 = 10913.87; // Начальная скорость ракеты, м/с.
+let F = D+90; // Начальное направление скорости ракеты, гр.
+
+let k = Math.PI/180;
+
+let ctx = canvas.getContext('2d');
+let width = canvas.width = window.innerWidth;
+let height = canvas.height = window.innerHeight;
+ctx.font = "12px Arial";
+let isDragging = false, mouseX, mouseY;
+let A = width/2;
+let B = height*3/4;
+let C = 0.000001;
+let T = 7;
+T *= 60*60*24;
+TL *= 60*60*24;
+let v = 8000;
+let t0 = 0, x0 = -R1-H, y0 = 0, vx0 = 0, vy0 = -V0;
+let dt0 = 100;
+let Kt = 3; // определяет величину шага
+let GM1 = Math.sqrt(G*M1);
+let GM2 = Math.sqrt(G*M2);
+
+// Загрузка сохраненного состояния.
+if (localStorage.getItem("earth_moon_A"))
+	A = +localStorage.getItem("earth_moon_A");
+if (localStorage.getItem("earth_moon_B"))
+	B = +localStorage.getItem("earth_moon_B");
+if (localStorage.getItem("earth_moon_C"))
+	C = +localStorage.getItem("earth_moon_C");
+if (localStorage.getItem("earth_moon_V"))
+	V0 = +localStorage.getItem("earth_moon_V");
+if (localStorage.getItem("earth_moon_D"))
+	D = +localStorage.getItem("earth_moon_D");
+if (localStorage.getItem("earth_moon_F"))
+	F = +localStorage.getItem("earth_moon_F");
+if (localStorage.getItem("earth_moon_T"))
+	T = +localStorage.getItem("earth_moon_T");
+
+draw();
+
+// Сохранение состояния при закрытии.
+window.onbeforeunload = function() {
+	localStorage.setItem("earth_moon_A", A);
+	localStorage.setItem("earth_moon_B", B);
+	localStorage.setItem("earth_moon_C", C);
+	localStorage.setItem("earth_moon_V", V0);
+	localStorage.setItem("earth_moon_D", D);
+	localStorage.setItem("earth_moon_F", F);
+	localStorage.setItem("earth_moon_T", T);
+}
+
+// Назначение клавиш нажатия.
+window.onkeydown = function(event) {
+	switch (event.keyCode) {
+		case 37: // ←
+			D -= 1;
+			F -= 1;
+			draw();
+			break;
+		case 39: // →
+			D += 1;
+			F += 1;
+			draw();
+			break;
+		case 38: // ↑
+			V0 += 1;
+			draw();
+			break;
+		case 40: // ↓
+			V0 -= 1;
+			draw();
+			break;
+		case 33: // Pg Up
+			D += 1/60;
+			F += 1/60;
+			draw();
+			break;
+		case 34: // Pg Down
+			D -= 1/60;
+			F -= 1/60;
+			draw();
+			break;
+		case 36: // Home
+			V0 += 0.01;
+			draw();
+			break;
+		case 35: // End
+			V0 -= 0.01;
+			draw();
+			break;
+		case 107: // Num+ - прибавка времени
+			T += 60*60*24;
+			draw();
+			break;
+		case 109: // Num- - отбавка времени
+			T -= 60*60*24;
+			draw();
+			break;
+	}
+}
+
+// События кнопок мыши
+canvas.onmousedown = function(event) {
+	if (event.which == 1) {
+		isDragging = true;
+		mouseX = event.pageX - canvas.offsetLeft;
+		mouseY = event.pageY - canvas.offsetTop;
+	}
+}
+
+window.onmouseup = function(event) {
+	isDragging = false;
+}
+
+// События перемещения мыши
+window.onmousemove = function(event) {
+	if (isDragging) {
+		let x = event.pageX - canvas.offsetLeft;
+		let y = event.pageY - canvas.offsetTop;
+		
+		A += x - mouseX;
+		B += y - mouseY;
+		
+		mouseX = x;
+		mouseY = y;
+		
+		draw();
+	}
+}
+
+// События колесика мыши
+window.onwheel = function(event) {
+	let dz = 1.1;
+	let x = event.pageX - canvas.offsetLeft;
+	let y = event.pageY - canvas.offsetTop;
+	
+	if (event.deltaY < 0) { // увеличение
+		C *= dz;
+		A += (A - x)*(dz - 1);
+		B += (B - y)*(dz - 1);
+	}
+	else { // уменьшение
+		C /= dz;
+		A += (A - x)*(1/dz - 1);
+		B += (B - y)*(1/dz - 1);
+	}
+	
+	draw();
+}
+
+function gravi(x, y, t)
+{
+	let rr1 = x*x + y*y;
+	let r1 = Math.sqrt(rr1);
+	let a1 = -G*M1/rr1/r1;
+	
+	let l = 360/TL*t;
+	let x2 = L*Math.cos(k*l);
+	let y2 = L*Math.sin(k*l);
+	let x2_ = x - x2;
+	let y2_ = y - y2;
+	
+	let rr2 = x2_**2 + y2_**2;
+	let r2 =  Math.sqrt(rr2);
+	let a2 = -G*M2/rr2/r2;
+	
+	let ax = a1*x + a2*x2_;
+	let ay = a1*y + a2*y2_;
+	let f = GM1/r1 + GM2/r2;
+	
+	return {ax: ax, ay: ay, f: f, r1: r1, r2: r2, x2: x2, y2: y2};
+}
+
+function draw()
+{
+	let y_text = 0;
+	
+	ctx.fillStyle = "white";
+	ctx.fillRect(0, 0, width, height);
+	
+	let r = R1 + H;
+	let x = r*Math.cos(k*D);
+	let y = r*Math.sin(k*D);
+	let vx = V0*Math.cos(k*F);
+	let vy = V0*Math.sin(k*F);
+	
+	ctx.strokeStyle = 'black';
+	ctx.beginPath();
+	ctx.moveTo(A + R1*C, B);
+	ctx.arc(A, B, R1*C, 0, 2*Math.PI); // Земля
+	ctx.moveTo(A + L*C + R2*C, B);
+	ctx.arc(A + L*C, B, R2*C, 0, 2*Math.PI); // Начальное положение Луны
+	ctx.moveTo(A + L*C, B);
+	ctx.arc(A, B, L*C, 0, 2*Math.PI); // Лунная орбита
+	ctx.moveTo(A + x*C, B - y*C);
+	ctx.lineTo(A, B); // Направление на начальное положение корабля
+	ctx.lineTo(A + L*C, B); // Направление на начальное положение Луну
+	ctx.stroke();
+	
+	ctx.strokeStyle = 'black';
+	ctx.fillStyle = 'black';
+	
+	ctx.beginPath();
+	ctx.moveTo(C*x + A, B - C*y);
+	
+	let x1 = x;
+	let y1 = y;
+	let a1 = gravi(x, y, 0);
+	
+	let dt = Kt/a1.f; // Адаптивный шаг
+	let dt1 = dt;
+	x += dt*(vx + dt*a1.ax/2);
+	y += dt*(vy + dt*a1.ay/2);
+	
+	let x2 = x;
+	let y2 = y;
+	let a2 = a1;
+	
+	ctx.fillText(V0 + " м/с", 10, y_text += 20);
+	ctx.fillText(360 - D + " °", 10, y_text += 20);
+	//ctx.fillText(dt.toFixed(2) + " с", 10, y_text += 20);
+	
+	ctx.lineTo(C*x + A, B - C*y);
+	ctx.moveTo(C*x + A + 1, B - C*y);
+	//ctx.arc(C*x + A, B - C*y, 1, 0, 2*Math.PI);
+	ctx.moveTo(C*x + A, B - C*y);
+	
+	for (let t = dt1; t < T; t += dt)
+	{
+		let a1 = gravi(x, y, t);
+		dt = Kt/a1.f; // Адаптивный шаг
+		
+		// Метод Верле с изменяемым шагом
+		x = x2 + dt/dt1*(x2 - x1) + (dt + dt1)/2*dt*a1.ax;
+		y = y2 + dt/dt1*(y2 - y1) + (dt + dt1)/2*dt*a1.ay;
+		
+		x1 = x2;
+		y1 = y2;
+		x2 = x;
+		y2 = y;
+		dt1 = dt;
+		a2 = a1;
+		
+		ctx.lineTo(C*x + A, B - C*y);
+		ctx.moveTo(C*x + A + 1, B - C*y);
+		//ctx.arc(C*x + A, B - C*y, 1, 0, 2*Math.PI);
+		ctx.moveTo(C*x + A, B - C*y);
+		if (a1.r2 < R2) // Завершаем траекторию и рисуем Луну, когда впечатываемся в нее
+		{
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.arc(A + a1.x2*C, B - a1.y2*C, R2*C, 0, 2*Math.PI);
+			break;
+		}
+		if (a1.r1 < R1) // Завершаем траекторию, когда впечатываемся в Землю
+			break;
+	}
+	ctx.stroke();
+
+}
+
+</script>
+</body>
+</html>
